@@ -136,6 +136,20 @@ logic                               sramc_wren;
 logic [0:sauria_pkg::SRAMC_N-1]     sramc_wmask;
 logic [sauria_pkg::SRAMC_W-1:0]     sramc_wdata;
 
+// Quantization Wrapper intermediate signals (PSM → Quantization → SRAM)
+logic [sauria_pkg::ADRC_W-1:0]      psm_sramc_addr;     // PSM to Quantization
+logic                               psm_sramc_wren;     // PSM to Quantization
+logic                               psm_sramc_rden;     // PSM to Quantization   
+logic [0:sauria_pkg::SRAMC_N-1]     psm_sramc_wmask;    // PSM to Quantization
+logic [sauria_pkg::SRAMC_W-1:0]     psm_sramc_wdata;    // PSM to Quantization (raw data)
+
+
+logic [sauria_pkg::ADRC_W-1:0]      quant_sramc_addr;   // Quantization to SRAM
+logic                               quant_sramc_wren;   // Quantization to SRAM
+logic                               quant_sramc_rden;   // Quantization to SRAM
+logic [0:sauria_pkg::SRAMC_N-1]     quant_sramc_wmask;  // Quantization to SRAM  
+logic [sauria_pkg::SRAMC_W-1:0]     quant_sramc_wdata;  // Quantization to SRAM (quantized data)
+
 // Global SRAM signals
 logic [0:2]                         sram_select;
 logic                               sram_deepsleep;
@@ -196,16 +210,50 @@ sauria_logic #(
     .o_srama_rden       (srama_rden),
     .o_sramb_addr       (sramb_addr),
     .o_sramb_rden       (sramb_rden),
-    .o_sramc_addr       (sramc_addr),
-    .o_sramc_rden       (sramc_rden),
-    .o_sramc_wren       (sramc_wren),
-    .o_sramc_wmask      (sramc_wmask),
-    .o_sramc_wdata      (sramc_wdata),
+    .o_sramc_addr       (psm_sramc_addr),     // Output to PSM signals (before quantization)
+    .o_sramc_rden       (psm_sramc_rden),         // Read enable goes directly to SRAM
+    .o_sramc_wren       (psm_sramc_wren),     // Output to PSM signals (before quantization)
+    .o_sramc_wmask      (psm_sramc_wmask),    // Output to PSM signals (before quantization)
+    .o_sramc_wdata      (psm_sramc_wdata),    // Output to PSM signals (raw data before quantization)
     .o_sram_select      (sram_select),
     .o_sram_deepsleep   (sram_deepsleep),
     .o_sram_powergate   (sram_powergate),
     .o_doneintr         (o_doneintr)
 );
+
+// Quantization Wrapper - PSM → Quantization → SRAM data path
+quantization #(
+    .SRAMC_W    (sauria_pkg::SRAMC_W),
+    .ADRC_W     (sauria_pkg::ADRC_W),
+    .SRAMC_N    (sauria_pkg::SRAMC_N)
+) quantize_i (
+    .i_clk          (i_clk),
+    .i_rstn         (i_rstn),
+    
+    .M_Q32_32       (64'sd256),
+    .Z_DEF          (16'sd128),
+
+    // Inputs from PSM (before quantization)
+    .i_data_q       (psm_sramc_wdata),
+    .i_addr_q       (psm_sramc_addr),
+    .i_wmask_q      (psm_sramc_wmask),
+    .i_wren_q       (psm_sramc_wren),
+    .i_rden_q       (psm_sramc_rden),
+
+    // Outputs to SRAM
+    .o_wdata_q      (quant_sramc_wdata),
+    .o_addr_q       (quant_sramc_addr),
+    .o_wmask_q      (quant_sramc_wmask),
+    .o_wren_q       (quant_sramc_wren),
+    .o_rden_q       (quant_sramc_rden)
+);
+
+// Final signal assignment: Use quantized signals for write operations, PSM for address/read
+assign sramc_addr  = quant_sramc_addr;   
+assign sramc_wren  = quant_sramc_wren;    
+assign sramc_wmask = quant_sramc_wmask;   
+assign sramc_wdata = quant_sramc_wdata;  
+assign sramc_rden  = quant_sramc_rden;    
 
 // AXI4 Interface to Data SRAMs
 axi_full_2ram #(
